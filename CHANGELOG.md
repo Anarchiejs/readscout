@@ -1,5 +1,7 @@
 # Changelog
 
+The latest release published on GitHub is v0.1.6 (2026-10-15). v0.1.7 is ready locally, on the owner's machine, and has not been pushed to GitHub or published.
+
 ## 0.1.6
 
 - **Models re-measured (2026-10-15)** with the current scoring and chunk size: `gemma4:12b` 0.94, `gemma4:26b` 0.93,
@@ -117,7 +119,7 @@ Fixes from a full audit of the code, the skill and the release process.
   themselves.
 - On Windows, when readscout has to start Ollama, Ollama now outlives the agent session instead of being killed with it.
 
-## 0.1.0 (unreleased)
+## 0.1.0
 
 First public version.
 
