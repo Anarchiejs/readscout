@@ -17,7 +17,16 @@ SECRET = re.compile(r'-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?
 # authToken, AccountKey). Values of 12 characters or more: shorter ones are code identifiers far more often.
 ASSIGNED_SECRET = re.compile(r'(?i)(\b[\w.-]*(?:api[_-]?key|access[_-]?key|account[_-]?key|signing[_-]?key|encryption[_-]?key'
                              r'|password|passwd|passphrase|secret|token|private[_-]?key|credentials?|conn(?:ection)?[_-]?string)'
-                             r'[\w-]*["\']?[ \t]*[:=][ \t]*["\']?)[^\s"\',}]{12,}')     # never across a line break
+                             r'[\w-]*["\']?[ \t]*[:=][ \t]*["\']?)'
+                             # An unquoted value that reads a secret from its source (process.env.X, os.environ[...]) is code, not the
+                             # secret: masking it hides which variable the code uses. A call expression (Joi.string().required(), get_password(...)) is code too.
+                             # Quoted values are always masked.
+                             r'(?:(?<=["\'])|(?!(?:process\.env\.|import\.meta\.env\.|os\.environ|os\.getenv|getenv\(|env\.|env\(|Deno\.env'
+                             r'|System\.getenv|ENV\[|\$\{|\{\{|config\.|settings\.|self\.|this\.|[A-Za-z_$][\w$.]*\('
+                             # a dotted path (form_data.password) or a snake_case name (password_reset_token): letters and underscores only.
+                             # A real secret has digits or no structure; masking these also swallowed the closing parenthesis and broke the code.
+                             r'|[A-Za-z_]+(?:\.[A-Za-z_]+)+(?![\w$.-])|[a-z]+(?:_[a-z]+)+(?![\w$.-]))))'
+                             r'[^\s"\',}]{12,}?(?=[)\];]*(?:[\s"\',}]|$))')     # never across a line break; closing brackets stay outside the mask
 # The password part of user:password@host in URLs (database DSNs, git remotes), and HTTP authorization headers
 # (a credential has digits; "Basic configuration" in prose does not).
 URL_PASSWORD = re.compile(r'(\b[a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s@/]{3,}(@)', re.I)
@@ -37,12 +46,22 @@ class AccessError(ValueError):
     pass
 
 
+class InputLimitError(AccessError):
+    """An input budget was exceeded; never silently skip it during directory traversal."""
+
+
 @dataclass
 class Line:
     path: str   # path as given by the caller (relative to its root when possible)
     no: int     # 1-based line number in the original file
     text: str
     cut: bool = False   # the line was longer than MAX_LINE_CHARS and its end is not shown to the model
+    source_bytes: int = 0  # actual input bytes, stored once on the first line of each loaded file
+
+
+def input_bytes(lines: list[Line]) -> int:
+    measured = sum(ln.source_bytes for ln in lines)
+    return measured if measured else sum(len(ln.text.encode('utf-8')) + 1 for ln in lines)
 
 
 def outside(real: Path, allowed: list[Path] | None) -> bool:
@@ -97,16 +116,24 @@ def is_sensitive(rel_parts, name: str) -> bool:
             or Path(name).suffix.lower() in SKIPPED_SUFFIXES or name.lower() in SKIPPED_NAMES)
 
 
-def load_lines(path: str, roots: list[Path], label: str | None = None, allowed: list[Path] | None = None) -> list[Line]:
+def load_lines(path: str, roots: list[Path], label: str | None = None, allowed: list[Path] | None = None,
+               *, max_bytes: int | None = None) -> list[Line]:
     real, shown = resolve(path, roots, allowed)
     shown = label or shown
     if real.stat().st_size > MAX_FILE_BYTES:
         raise AccessError(f'File larger than {MAX_FILE_BYTES // 1_000_000} MB: {path}')
-    raw = real.read_bytes()
+    limit = min(MAX_FILE_BYTES, max_bytes) if max_bytes is not None else MAX_FILE_BYTES
+    if real.stat().st_size > limit:
+        raise InputLimitError('Input byte budget exceeded; narrow the paths')
+    with real.open('rb') as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise InputLimitError('Input byte budget exceeded while reading; narrow the paths')
     if b'\0' in raw[:8192]:
         raise AccessError(f'Binary file refused: {path}')
     text = redact(raw.decode('utf-8', errors='replace'))
-    return [Line(shown, i, t if len(t) <= MAX_LINE_CHARS else t[:MAX_LINE_CHARS] + ' [line truncated]', len(t) > MAX_LINE_CHARS)
+    return [Line(shown, i, t if len(t) <= MAX_LINE_CHARS else t[:MAX_LINE_CHARS] + ' [line truncated]', len(t) > MAX_LINE_CHARS,
+                 len(raw) if i == 1 else 0)
             for i, t in enumerate(text.splitlines(), 1)]
 
 
@@ -166,9 +193,32 @@ def _runs(lines: list[Line]) -> dict[tuple[str, int], list[Line]]:
     return runs
 
 
+def _quote_parts(quote: str) -> list[str]:
+    return [_NUM_PREFIX.sub('', part) for part in quote.strip().strip('"«»“”`').splitlines()]
+
+
+def exact_text(quote: str, lines: list[Line], where: tuple[str, int, int]) -> tuple[str, str]:
+    """The text of the source at a located place, and how the model's quote matched it: 'exact' (a verbatim substring
+    of one line) or 'normalized' (only whitespace or line breaks differed). The returned text always comes from the
+    file, never from the model, so the receipt shows exactly what was verified."""
+    path, first, last = where
+    span = [ln for ln in lines if ln.path == path and first <= ln.no <= last]
+    parts = _quote_parts(quote)
+    if len(span) == 1:
+        raw = span[0].text
+        # The model may wrap a quote in quotation marks; try the quote as given first, since they can be real code.
+        for verbatim in (quote.strip(), '\n'.join(parts).strip()):
+            if verbatim and verbatim in raw:
+                return verbatim, 'exact'
+        words = _norm('\n'.join(parts)).split(' ')
+        hit = re.search(r'\s+'.join(re.escape(w) for w in words), raw) if words != [''] else None
+        return (hit.group(0), 'normalized') if hit else (raw.strip(), 'normalized')
+    return ' '.join(ln.text.strip() for ln in span), 'normalized'
+
+
 def locate_all(quote: str, lines: list[Line]) -> list[tuple[str, int, int]]:
     """Every place a quote appears verbatim (modulo whitespace), as (path, first_line, last_line), in file order."""
-    parts = [_NUM_PREFIX.sub('', part) for part in quote.strip().strip('"«»“”`').splitlines()]
+    parts = _quote_parts(quote)
     q = _norm('\n'.join(parts))
     if len(q) < 4:
         return []
@@ -203,7 +253,12 @@ def locate_all(quote: str, lines: list[Line]) -> list[tuple[str, int, int]]:
     return []
 
 
-def locate(quote: str, lines: list[Line], hint: int = 0, used: set | None = None) -> tuple[str, int, int] | None:
+def _same_file(given: str, path: str) -> bool:
+    given = given.strip().replace('\\', '/')
+    return bool(given) and (given == path or path.endswith('/' + given) or given.endswith('/' + path))
+
+
+def locate(quote: str, lines: list[Line], hint: int = 0, used: set | None = None, file: str = '') -> tuple[str, int, int] | None:
     """Where a quote is in the source; None if it is not there (the anti-hallucination gate).
 
     Line numbers always come from here. When the same text appears several times (identical lines are common:
@@ -213,6 +268,9 @@ def locate(quote: str, lines: list[Line], hint: int = 0, used: set | None = None
     occurrences = locate_all(quote, lines)
     if not occurrences:
         return None
+    # The file the model named picks among identical quotes; an unknown or wrong name never rejects a verified quote.
+    named = [o for o in occurrences if _same_file(file, o[0])]
+    occurrences = named or occurrences
     free = [o for o in occurrences if not used or o not in used] or occurrences
     if hint:
         return min(free, key=lambda o: abs(o[1] - hint))
