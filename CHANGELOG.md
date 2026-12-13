@@ -1,6 +1,34 @@
 # Changelog
 
-The latest release published on GitHub is v0.1.6 (2026-10-15). v0.1.7 is ready locally, on the owner's machine, and has not been pushed to GitHub or published.
+The latest release published on GitHub is v0.1.6 (2026-10-15). 0.1.7 below is merged into main and will be published once its end-to-end check passes.
+
+## 0.1.7
+
+- Log digests of JSON lines, access logs and builds with many distinct warnings no longer start a model (9 to 31 s, during which the agent polled the call): a hex id no longer gives each line its own event shape, the level of a JSON line is read from its field, an access-log status of 500 or more is an error-level event (400 or more an event), and when a log has more distinct events than can be listed its error-level events are listed and the others counted. Each repeat of an error is cited when there are at most 12, an error line is quoted up to 500 characters, and the exception line a JVM test report prints under its `[ERROR]` line belongs to it.
+- `extract=routes` and `extract=endpoints` read every supported framework present: Python decorators, Express, and now Spring (`@GetMapping`... with the class `@RequestMapping` prefix and security annotations, Java and Kotlin), NestJS (`@Get`... with the `@Controller` prefix, `@UseGuards` and a stated `setGlobalPrefix`) and Go routers (gin, echo, chi, gorilla, with `Group`/`Route`/`PathPrefix` prefixes resolved through variables and through groups passed to registration functions). The `!A,B` filter applies to all of them. These projects used to get an `undetermined` receipt describing Python decorators.
+- A prefix added in another file to a router (Python `include_router(..., prefix=...)` without dependencies, a Go group created by a caller outside the files read) is stated in the coverage with its line instead of making the receipt partial: every endpoint is listed, only its full path is not.
+- The skill description and the tool descriptions name the supported frameworks and log formats, and say to call the tool directly (the agent opened SKILL.md before half of its calls, one more request each). The tool catalog stays within its budget (3 553 characters).
+- Includes the deterministic reading work committed after 0.1.6 and the baseline audit fixes.
+- Restore edits when a check cannot start, raises unexpectedly or is cancelled. Preserve CRLF and the existing concurrent-change safeguards.
+- Never stop a loading llama.cpp model through the idle watchdog. Refuse a model switch while the shared server is busy or loading; unknown slot state is treated as busy. A session exiting leaves another session's request running.
+- Scope Python router dependencies by file and report unresolved external routers. Environment extraction ignores strings and inline/block comments.
+- Read the `${...}` interpolations of JavaScript templates and, from Python 3.12, the expressions of formatted strings as code: environment reads inside them are found instead of making the receipt partial. Before 3.12 a formatted string is reported only when it mentions the environment.
+- Endpoint paths include the `APIRouter(prefix=...)` and `include_router(..., prefix=...)` prefixes declared in the same file; computed prefixes and prefixes added from another file are reported as not resolved.
+- MCP tools return their receipt once, as text, without a structured copy of the same text.
+- Receipts say what the agent may do with them: a complete deterministic receipt is answered from without re-reading, a partial one names the only lines to check, a complete model receipt reminds that its sentences are not proof. The tool descriptions carry the same contract, in a smaller catalog (3 452 characters instead of 3 680), and the skill's checking rule matches it.
+- The skill's description line and the tools' descriptions now name the tasks where delegating measurably pays, so that an agent choosing before it opens the skill picks them: a long log or command output (`local_digest`), the routes or endpoints of a folder or those lacking a protection (`local_ask` with `extract`), and facts spread over many files. They still say to skip it when one grep answers.
+- An extracted fact on a line longer than 120 characters is quoted by a contiguous fragment of at most 120 characters around the fact, starting at a word boundary when one is close, and marked as a fragment, instead of the start of the line.
+- A filtered endpoint receipt (`endpoints!A,B`) shows the source a protection check reads: the imports, router declarations and include_router calls of each file, and each listed handler (25 lines at most, 8 000 characters in all; what does not fit is named). An unfiltered inventory asked with a negative question points to the filter.
+- The endpoint receipt states which router prefixes were applied in each file. Same-file extra locations are line numbers only and the default "read" detail is not repeated, because a receipt is resent with every later request.
+- In a log that has error-level events, values or trace lines omitted from warning and info events are listed without making the digest partial.
+- A log digest whose focus asks what failed stays deterministic when the log is simple, error-level events are counted from the level field, short error traces are shown whole, and a partial digest names the lines it did not show. A model digest that leaves error-level events uncited is partial and lists them.
+- Preserve long log traces for filtering, flag omitted variants/trace excerpts and truncated lines as partial, and normalize ISO timestamps correctly.
+- Enforce input limits on real bytes before redaction/truncation, including UTF-8 and CRLF. Keep actual bytes in reading metrics.
+- Ignore malformed metric rows and show setup action errors instead of false success messages.
+- Register the MCP server from the current Python environment, check all installed skill references, and expose offline package identity with `readscout info`.
+- Deterministic environment, routes, endpoints and Supabase inventories; statused receipts; bounded output and model-free simple log grouping. Skill core shortened with supporting references. Local-text estimates remain distinct from measured agent savings.
+- Clarify the CLI/dashboard local-text estimate after the campaign. It is not measured agent savings;
+  the estimate formula and delegation rules are unchanged, and all recorded runs predate this wording change.
 
 ## 0.1.6
 
@@ -119,7 +147,7 @@ Fixes from a full audit of the code, the skill and the release process.
   themselves.
 - On Windows, when readscout has to start Ollama, Ollama now outlives the agent session instead of being killed with it.
 
-## 0.1.0
+## 0.1.0 (unreleased)
 
 First public version.
 

@@ -2,6 +2,7 @@
 
   readscout setup                       open the setup page (hardware, models, agents)
   readscout doctor                      check that everything is installed and wired
+  readscout info                        offline version, package path and content fingerprint (JSON)
   readscout hardware                    detected GPU/RAM and recommended models
   readscout pull [MODEL ...]            download models (default: the recommended ones)
   readscout install-agent claude|codex  register the MCP server and the skill (uninstall-agent to undo)
@@ -18,6 +19,7 @@
   readscout bench [--models A,B]        measure models on the public benchmark (report to share)
 """
 import argparse
+import json
 import shlex
 import subprocess
 import sys
@@ -99,7 +101,8 @@ def doctor_ollama(cfg, line, tiers):
 def print_stats(days):
     s = stats.summary(days)
     print(f"{s['calls']} call(s) in {days} days: {s['reads']} read(s), {s['edits']} edit(s), {s['edits_applied']} applied")
-    print(f"{s['kb_read_locally']} KB read locally, {s['kb_returned']} KB returned -> about {s['tokens_avoided_est']:,} tokens kept out of your agent's context")
+    print(f"{s['kb_read_locally']} KB read locally, {s['kb_returned']} KB returned -> about {s['tokens_avoided_est']:,} token-equivalent local text reduction")
+    print('Estimate only, not measured agent savings: grep choices and tool overhead are not included.')
     print(f"verified findings {s['verified']}, dropped {s['dropped']}; empty answers {s['empty_answers']}; {s['seconds_local']} s of local compute")
     for m, v in s['by_model'].items():
         print(f"  {m:22} {v['calls']} call(s), {v['seconds']:.0f} s")
@@ -272,6 +275,7 @@ def main(argv=None):
     p = sub.add_parser('serve-web')
     p.add_argument('--port', type=int, default=8765)
     sub.add_parser('doctor')
+    sub.add_parser('info')
     sub.add_parser('hardware')
     p = sub.add_parser('pull')
     p.add_argument('models', nargs='*')
@@ -313,6 +317,10 @@ def main(argv=None):
     p = sub.add_parser('warm')
     p.add_argument('tier', nargs='?', default='fast', choices=['fast', 'quality'])
     a = ap.parse_args(argv)
+    if a.cmd == 'info':
+        from .provenance import package_info
+        print(json.dumps(package_info(), indent=2))
+        return 0
     hardware.ensure_config()
 
     if a.cmd == 'setup':
